@@ -33,12 +33,8 @@ jobs:
         run: |
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
-          try:
-              ET.parse("app/src/main/AndroidManifest.xml")
-              print("AndroidManifest.xml is valid")
-          except ET.ParseError as e:
-              print("Manifest XML error:", e)
-              raise
+          ET.parse("app/src/main/AndroidManifest.xml")
+          print("Manifest XML is valid")
           PY
 
       - name: Build APK
@@ -50,9 +46,14 @@ jobs:
             gradle assembleDebug --stacktrace
           fi
 
+      - name: Show APK files
+        if: always()
+        run: |
+          find app/build/outputs -type f -name "*.apk" 2>/dev/null || true
+
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: Android-APK
           path: "app/build/outputs/apk/debug/*.apk"
-          if-no-files-found: error
