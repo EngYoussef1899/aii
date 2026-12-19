@@ -1,3 +1,4 @@
+
 package com.youssef.royaleai
 
 import android.app.Activity
@@ -17,6 +18,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.Log
 
 class ScreenCaptureService : Service() {
 
@@ -24,10 +26,13 @@ class ScreenCaptureService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
 
+    private var frameCount = 0
+
     companion object {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_DATA = "projection_data"
         private const val CHANNEL_ID = "screen_capture"
+        private const val TAG = "RoyaleAI"
     }
 
     override fun onStartCommand(
@@ -61,7 +66,8 @@ class ScreenCaptureService : Service() {
             Notification.Builder(this, CHANNEL_ID)
         } else {
             Notification.Builder(this)
-        }.setContentTitle("Youssef Royale AI")
+        }
+            .setContentTitle("Youssef Royale AI")
             .setContentText("مشاركة الشاشة تعمل بإذنك")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .build()
@@ -98,13 +104,38 @@ class ScreenCaptureService : Service() {
             )
 
             imageReader?.setOnImageAvailableListener({ reader ->
-                reader.acquireLatestImage()?.close()
+
+                var image: android.media.Image? = null
+
+                try {
+                    image = reader.acquireLatestImage()
+
+                    if (image != null) {
+                        frameCount++
+
+                        if (frameCount % 30 == 0) {
+                            Log.i(
+                                TAG,
+                                "Frames received: $frameCount | " +
+                                    "Size: ${image.width}x${image.height}"
+                            )
+                        }
+                    }
+
+                } catch (e: Exception) {
+                    Log.e(TAG, "Frame reading error", e)
+
+                } finally {
+                    image?.close()
+                }
+
             }, handler)
 
             projection?.registerCallback(
                 object : MediaProjection.Callback() {
                     override fun onStop() {
-                        releaseCapture()
+                        Log.i(TAG, "Screen sharing stopped")
+                        releaseCapture(false)
                         stopSelf()
                     }
                 },
@@ -123,10 +154,14 @@ class ScreenCaptureService : Service() {
             )
 
             if (virtualDisplay == null) {
+                Log.e(TAG, "VirtualDisplay creation failed")
                 stopSelf()
+            } else {
+                Log.i(TAG, "Screen capture started: ${width}x${height}")
             }
 
         } catch (e: Exception) {
+            Log.e(TAG, "Capture service failed", e)
             stopSelf()
         }
 
@@ -146,15 +181,21 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun releaseCapture() {
+    private fun releaseCapture(stopProjection: Boolean = true) {
+        imageReader?.setOnImageAvailableListener(null, null)
+
         virtualDisplay?.release()
         virtualDisplay = null
 
         imageReader?.close()
         imageReader = null
 
-        projection?.stop()
+        val currentProjection = projection
         projection = null
+
+        if (stopProjection) {
+            currentProjection?.stop()
+        }
     }
 
     override fun onDestroy() {
