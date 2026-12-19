@@ -37,14 +37,15 @@ class OverlayService : Service() {
                 ?: "لا يوجد اقتراح"
 
             val reason = intent.getStringExtra(EXTRA_REASON)
-                ?: ""
+                ?: "لا يوجد سبب متاح"
 
             val placement = intent.getStringExtra(EXTRA_PLACEMENT)
                 ?: "غير محدد"
 
             val confidence = intent.getIntExtra(
-                EXTRA_CONFIDENCE, 0
-            )
+                EXTRA_CONFIDENCE,
+                0
+            ).coerceIn(0, 100)
 
             updateSuggestion(
                 card,
@@ -65,16 +66,25 @@ class OverlayService : Service() {
             return START_NOT_STICKY
         }
 
+        if (Build.VERSION.SDK_INT >= 23 &&
+            !android.provider.Settings.canDrawOverlays(this)
+        ) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         windowManager =
             getSystemService(WINDOW_SERVICE) as WindowManager
 
-        suggestionView = TextView(this).apply {
+        val view = TextView(this).apply {
             text = "Youssef Royale AI\nبانتظار التحليل..."
             textSize = 15f
             setTextColor(0xFFFFFFFF.toInt())
             setBackgroundColor(0xDD17243A.toInt())
             setPadding(24, 20, 24, 20)
         }
+
+        suggestionView = view
 
         val type =
             if (Build.VERSION.SDK_INT >= 26) {
@@ -95,9 +105,13 @@ class OverlayService : Service() {
             y = 220
         }
 
-        windowManager?.addView(suggestionView, params)
-
-        registerSuggestionReceiver()
+        try {
+            windowManager?.addView(view, params)
+            registerSuggestionReceiver()
+        } catch (e: Exception) {
+            suggestionView = null
+            stopSelf()
+        }
 
         return START_NOT_STICKY
     }
@@ -142,7 +156,10 @@ class OverlayService : Service() {
         }
 
         suggestionView?.let {
-            windowManager?.removeView(it)
+            try {
+                windowManager?.removeView(it)
+            } catch (_: Exception) {
+            }
         }
 
         suggestionView = null
