@@ -1,3 +1,4 @@
+
 name: CI - Build Android APK
 
 on:
@@ -28,18 +29,30 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Validate AndroidManifest
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          try:
+              ET.parse("app/src/main/AndroidManifest.xml")
+              print("AndroidManifest.xml is valid")
+          except ET.ParseError as e:
+              print("Manifest XML error:", e)
+              raise
+          PY
+
       - name: Build APK
         run: |
           if [ -f gradlew ]; then
             chmod +x gradlew
-            ./gradlew assembleDebug
+            ./gradlew assembleDebug --stacktrace
           else
-            gradle assembleDebug
+            gradle assembleDebug --stacktrace
           fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Android-APK
-          path: "YoussefRoyaleAI_MobileBuild (2)/app/build/outputs/apk/debug/*.apk"
+          path: "app/build/outputs/apk/debug/*.apk"
           if-no-files-found: error
