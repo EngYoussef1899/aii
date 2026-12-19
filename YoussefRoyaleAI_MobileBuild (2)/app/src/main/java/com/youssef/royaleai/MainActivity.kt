@@ -2,8 +2,8 @@ package com.youssef.royaleai
 
 import android.app.Activity
 import android.content.Intent
-import android.net.Uri
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -112,26 +112,17 @@ class MainActivity : Activity() {
                     )
                 }
 
-                try {
-                    if (Build.VERSION.SDK_INT >= 26) {
-                        startForegroundService(serviceIntent)
-                    } else {
-                        startService(serviceIntent)
-                    }
-
-                    Toast.makeText(
-                        this,
-                        "بدأت خدمة التقاط الشاشة",
-                        Toast.LENGTH_LONG
-                    ).show()
-
-                } catch (e: Exception) {
-                    Toast.makeText(
-                        this,
-                        "تعذر بدء الخدمة: ${e.message}",
-                        Toast.LENGTH_LONG
-                    ).show()
+                if (Build.VERSION.SDK_INT >= 26) {
+                    startForegroundService(serviceIntent)
+                } else {
+                    startService(serviceIntent)
                 }
+
+                Toast.makeText(
+                    this,
+                    "بدأت خدمة التقاط الشاشة",
+                    Toast.LENGTH_LONG
+                ).show()
 
             } else {
                 Toast.makeText(
