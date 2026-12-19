@@ -12,6 +12,7 @@ enum class CardRole {
     BUILDING,
     SMALL_SPELL,
     BIG_SPELL,
+    SPELL,
     SUPPORT,
     DEFENSE
 }
@@ -66,29 +67,28 @@ data class CardSuggestion(
 
 class CardAnalyzer {
 
-    fun analyze(state: GameSnapshot): CardSuggestion? {
+    private data class Evaluation(
+        val score: Int,
+        val reason: String,
+        val placement: Placement,
+        val confidence: Int
+    )
 
+    fun analyze(state: GameSnapshot): CardSuggestion? {
         if (state.hand.isEmpty()) return null
         if (state.elixir !in 0..10) return null
+        if (state.hand.size > 8) return null
 
-        val validCards = state.hand.filter {
-            it.elixir in 1..10 &&
-            it.elixir <= state.elixir
+        val playableCards = state.hand.filter {
+            it.elixir in 1..10 && it.elixir <= state.elixir
         }
 
-        if (validCards.isEmpty()) return null
+        if (playableCards.isEmpty()) return null
 
-        val urgentThreats = state.threats.filter {
-            it.danger >= 6 || it.nearTower
-        }
-
-        val scored = validCards.map { card ->
-            card to evaluate(card, state, urgentThreats)
-        }
-
-        val best = scored.maxByOrNull {
-            it.second.score
-        } ?: return null
+        val best = playableCards
+            .map { card -> card to evaluate(card, state) }
+            .maxByOrNull { it.second.score }
+            ?: return null
 
         if (best.second.score < 2) return null
 
@@ -100,33 +100,22 @@ class CardAnalyzer {
         )
     }
 
-    private data class Evaluation(
-        val score: Int,
-        val reason: String,
-        val placement: Placement,
-        val confidence: Int
-    )
-
     private fun evaluate(
         card: GameCard,
-        state: GameSnapshot,
-        threats: List<EnemyThreat>
+        state: GameSnapshot
     ): Evaluation {
 
         var score = 0
-        var reason = ""
+        var reason = "لا توجد معلومات كافية"
         var placement = Placement.UNKNOWN
 
         val roles = card.roles
+        val threats = state.threats
 
         if (threats.isNotEmpty()) {
+            val threat = threats.maxByOrNull { it.danger }!!
 
-            val mostDangerous = threats.maxByOrNull {
-                it.danger
-            }!!
-
-            when (mostDangerous.type) {
-
+            when (threat.type) {
                 ThreatType.TANK -> {
                     if (CardRole.TANK_KILLER in roles) {
                         score += 9
@@ -135,7 +124,7 @@ class CardAnalyzer {
 
                     if (CardRole.BUILDING in roles) {
                         score += 5
-                        reason = "يمكن استخدامها لتشتيت الوحدة"
+                        reason = "قد تساعد على تشتيت الوحدة"
                     }
                 }
 
@@ -147,21 +136,20 @@ class CardAnalyzer {
 
                     if (CardRole.SMALL_SPELL in roles) {
                         score += 7
-                        reason = "مناسبة للتعامل مع الوحدات المتجمعة"
+                        reason = "مناسبة للتعامل مع وحدات متجمعة"
                     }
                 }
 
                 ThreatType.AIR -> {
-                    if (CardRole.ANTI_AIR in roles ||
-                        CardRole.AIR in roles
-                    ) {
+                    if (CardRole.ANTI_AIR in roles) {
                         score += 9
                         reason = "مناسبة للدفاع الجوي"
                     }
                 }
 
                 ThreatType.RANGED -> {
-                    if (CardRole.TANK_KILLER in roles ||
+                    if (
+                        CardRole.TANK_KILLER in roles ||
                         CardRole.SPELL in roles
                     ) {
                         score += 5
@@ -170,7 +158,8 @@ class CardAnalyzer {
                 }
 
                 ThreatType.BUILDING_TARGET -> {
-                    if (CardRole.TANK_KILLER in roles ||
+                    if (
+                        CardRole.TANK_KILLER in roles ||
                         CardRole.DEFENSE in roles
                     ) {
                         score += 7
@@ -179,7 +168,8 @@ class CardAnalyzer {
                 }
 
                 ThreatType.FAST_ATTACKER -> {
-                    if (CardRole.SWARM in roles ||
+                    if (
+                        CardRole.SWARM in roles ||
                         CardRole.DEFENSE in roles
                     ) {
                         score += 7
@@ -188,15 +178,17 @@ class CardAnalyzer {
                 }
             }
 
-            if (mostDangerous.nearTower) {
-                score += 3
-                placement = Placement.DEFENSIVE_NEAR_TOWER
+            placement = if (threat.nearTower) {
+                Placement.DEFENSIVE_NEAR_TOWER
             } else {
-                placement = Placement.DEFENSIVE_CENTER
+                Placement.DEFENSIVE_CENTER
             }
+
+            if (threat.nearTower) score += 3
         }
 
-        if (state.towerUnderAttack &&
+        if (
+            state.towerUnderAttack &&
             CardRole.DEFENSE in roles
         ) {
             score += 5
@@ -204,16 +196,18 @@ class CardAnalyzer {
             placement = Placement.DEFENSIVE_CENTER
         }
 
-        if (state.enemyTowerExposed &&
+        if (
+            state.enemyTowerExposed &&
             CardRole.WIN_CONDITION in roles &&
             threats.isEmpty()
         ) {
             score += 7
-            reason = "فرصة ضغط هجومي على برج الخصم"
+            reason = "فرصة ضغط هجومي"
             placement = Placement.ATTACK_LANE
         }
 
-        if (threats.isEmpty() &&
+        if (
+            threats.isEmpty() &&
             CardRole.SUPPORT in roles
         ) {
             score += 2
@@ -221,7 +215,8 @@ class CardAnalyzer {
             placement = Placement.SUPPORT_BEHIND_TOWER
         }
 
-        if (CardRole.BIG_SPELL in roles &&
+        if (
+            CardRole.BIG_SPELL in roles &&
             threats.size >= 2
         ) {
             score += 3
@@ -237,10 +232,6 @@ class CardAnalyzer {
 
         if (state.doubleElixir && card.elixir >= 4) {
             score += 1
-        }
-
-        if (reason.isEmpty()) {
-            reason = "لا توجد معلومات كافية لتحديد أفضل استخدام"
         }
 
         val confidence = when {
