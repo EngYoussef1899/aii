@@ -1,2 +1,1 @@
-# Empty annotation file
-# Bounding boxes will be added after image review.
+
