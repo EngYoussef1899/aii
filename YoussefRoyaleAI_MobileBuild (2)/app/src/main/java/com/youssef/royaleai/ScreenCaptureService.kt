@@ -8,9 +8,11 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -19,20 +21,27 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import java.nio.ByteBuffer
 
 class ScreenCaptureService : Service() {
 
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
+    private var collector: TrainingDataCollector? = null
 
     private var frameCount = 0
+    private var lastSavedTime = 0L
+    private var collectData = false
 
     companion object {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_DATA = "projection_data"
+        const val EXTRA_COLLECT_DATA = "collect_data"
+
         private const val CHANNEL_ID = "screen_capture"
         private const val TAG = "RoyaleAI"
+        private const val SAVE_INTERVAL_MS = 2000L
     }
 
     override fun onStartCommand(
@@ -60,6 +69,16 @@ class ScreenCaptureService : Service() {
             return START_NOT_STICKY
         }
 
+        collectData = intent.getBooleanExtra(
+            EXTRA_COLLECT_DATA,
+            false
+        )
+
+        if (collectData) {
+            collector = TrainingDataCollector(this)
+            collector?.resetCounter()
+        }
+
         createNotificationChannel()
 
         val notification = if (Build.VERSION.SDK_INT >= 26) {
@@ -68,7 +87,12 @@ class ScreenCaptureService : Service() {
             Notification.Builder(this)
         }
             .setContentTitle("Youssef Royale AI")
-            .setContentText("مشاركة الشاشة تعمل بإذنك")
+            .setContentText(
+                if (collectData)
+                    "التقاط الشاشة وجمع صور التدريب بإذنك"
+                else
+                    "مشاركة الشاشة تعمل بإذنك"
+            )
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .build()
 
@@ -103,33 +127,59 @@ class ScreenCaptureService : Service() {
                 2
             )
 
-            imageReader?.setOnImageAvailableListener({ reader ->
+            imageReader?.setOnImageAvailableListener(
+                { reader ->
+                    var image: Image? = null
 
-                var image: android.media.Image? = null
+                    try {
+                        image = reader.acquireLatestImage()
 
-                try {
-                    image = reader.acquireLatestImage()
+                        if (image != null) {
+                            frameCount++
 
-                    if (image != null) {
-                        frameCount++
+                            if (collectData) {
+                                val now = System.currentTimeMillis()
 
-                        if (frameCount % 30 == 0) {
-                            Log.i(
-                                TAG,
-                                "Frames received: $frameCount | " +
-                                    "Size: ${image.width}x${image.height}"
-                            )
+                                if (
+                                    now - lastSavedTime >= SAVE_INTERVAL_MS
+                                ) {
+                                    val bitmap = imageToBitmap(image)
+
+                                    if (bitmap != null) {
+                                        try {
+                                            val savedFile =
+                                                collector?.saveFrame(bitmap)
+
+                                            if (savedFile != null) {
+                                                lastSavedTime = now
+                                                Log.i(
+                                                    TAG,
+                                                    "Training image saved: ${savedFile.name}"
+                                                )
+                                            }
+                                        } finally {
+                                            bitmap.recycle()
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (frameCount % 30 == 0) {
+                                Log.i(
+                                    TAG,
+                                    "Frames received: $frameCount"
+                                )
+                            }
                         }
+
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Frame reading error", e)
+                    } finally {
+                        image?.close()
                     }
-
-                } catch (e: Exception) {
-                    Log.e(TAG, "Frame reading error", e)
-
-                } finally {
-                    image?.close()
-                }
-
-            }, handler)
+                },
+                handler
+            )
 
             projection?.registerCallback(
                 object : MediaProjection.Callback() {
@@ -157,7 +207,10 @@ class ScreenCaptureService : Service() {
                 Log.e(TAG, "VirtualDisplay creation failed")
                 stopSelf()
             } else {
-                Log.i(TAG, "Screen capture started: ${width}x${height}")
+                Log.i(
+                    TAG,
+                    "Screen capture started: ${width}x${height}, collect=$collectData"
+                )
             }
 
         } catch (e: Exception) {
@@ -166,6 +219,43 @@ class ScreenCaptureService : Service() {
         }
 
         return START_NOT_STICKY
+    }
+
+    private fun imageToBitmap(image: Image): Bitmap? {
+        val plane = image.planes.firstOrNull() ?: return null
+        val buffer: ByteBuffer = plane.buffer
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+
+        if (pixelStride <= 0 || rowStride <= 0) return null
+
+        val width = image.width
+        val height = image.height
+        val paddedWidth = rowStride / pixelStride
+
+        if (paddedWidth < width) return null
+
+        buffer.rewind()
+
+        val paddedBitmap = Bitmap.createBitmap(
+            paddedWidth,
+            height,
+            Bitmap.Config.ARGB_8888
+        )
+
+        return try {
+            paddedBitmap.copyPixelsFromBuffer(buffer)
+
+            Bitmap.createBitmap(
+                paddedBitmap,
+                0,
+                0,
+                width,
+                height
+            )
+        } finally {
+            paddedBitmap.recycle()
+        }
     }
 
     private fun createNotificationChannel() {
@@ -189,6 +279,8 @@ class ScreenCaptureService : Service() {
 
         imageReader?.close()
         imageReader = null
+
+        collector = null
 
         val currentProjection = projection
         projection = null
