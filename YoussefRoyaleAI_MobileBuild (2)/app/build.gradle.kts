@@ -1,3 +1,4 @@
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -11,8 +12,8 @@ android {
         applicationId = "com.youssef.royaleai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1-demo"
+        versionCode = 2
+        versionName = "1.0"
     }
 
     compileOptions {
@@ -23,4 +24,9 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+dependencies {
+    implementation("org.tensorflow:tensorflow-lite:2.17.0")
+    implementation("org.tensorflow:tensorflow-lite-support:0.4.4")
 }
