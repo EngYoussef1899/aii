@@ -1,7 +1,11 @@
 
-tensorflow
-tensorflow-datasets
+ultralytics
+torch
+torchvision
 numpy
 pillow
+opencv-python
+pyyaml
 pandas
 scikit-learn
+matplotlib
