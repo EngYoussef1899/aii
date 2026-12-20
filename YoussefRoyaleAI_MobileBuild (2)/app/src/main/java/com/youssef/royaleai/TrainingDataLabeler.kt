@@ -2,6 +2,7 @@
 package com.youssef.royaleai
 
 import android.content.Context
+import android.os.Environment
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -9,13 +10,12 @@ import java.io.File
 class TrainingDataLabeler(context: Context) {
 
     private val root = File(
-        context.getExternalFilesDir(null),
+        context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
         "YoussefRoyaleAI"
     )
 
     private val imagesFolder = File(root, "TrainingData")
     private val labelsFile = File(root, "training_labels.json")
-
     private val labels = JSONArray()
 
     init {
@@ -32,7 +32,6 @@ class TrainingDataLabeler(context: Context) {
                 labels.put(old.getJSONObject(i))
             }
         } catch (_: Exception) {
-            // Keep the current labels if the file is invalid.
         }
     }
 
@@ -49,6 +48,7 @@ class TrainingDataLabeler(context: Context) {
 
         if (!image.exists()) return false
         if (cardName.isBlank()) return false
+
         if (centerX !in 0f..1f || centerY !in 0f..1f) {
             return false
         }
