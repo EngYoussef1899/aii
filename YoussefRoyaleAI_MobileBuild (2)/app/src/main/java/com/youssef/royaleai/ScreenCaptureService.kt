@@ -17,18 +17,22 @@ import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
-import android.os.Looper
 import android.util.Log
-import java.nio.ByteBuffer
 
 class ScreenCaptureService : Service() {
 
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
-    private var collector: TrainingDataCollector? = null
+
+    private var captureThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
+
+    private lateinit var collector: TrainingDataCollector
 
     private var frameCount = 0
 
@@ -38,6 +42,7 @@ class ScreenCaptureService : Service() {
 
         private const val CHANNEL_ID = "screen_capture"
         private const val TAG = "RoyaleAI"
+        private const val SAVE_EVERY_FRAMES = 30
     }
 
     override fun onStartCommand(
@@ -54,17 +59,13 @@ class ScreenCaptureService : Service() {
         ) ?: Activity.RESULT_CANCELED
 
         val data: Intent? = if (Build.VERSION.SDK_INT >= 33) {
-            intent?.getParcelableExtra(
-                EXTRA_DATA,
-                Intent::class.java
-            )
+            intent?.getParcelableExtra(EXTRA_DATA, Intent::class.java)
         } else {
             @Suppress("DEPRECATION")
             intent?.getParcelableExtra(EXTRA_DATA)
         }
 
         if (resultCode != Activity.RESULT_OK || data == null) {
-            Log.e(TAG, "Screen capture permission data is missing")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -73,7 +74,7 @@ class ScreenCaptureService : Service() {
 
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Youssef Royale AI")
-            .setContentText("تحليل الشاشة يعمل بإذنك")
+            .setContentText("التقاط الشاشة يعمل بإذنك")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .build()
 
@@ -90,6 +91,11 @@ class ScreenCaptureService : Service() {
         try {
             collector = TrainingDataCollector(this)
 
+            captureThread = HandlerThread("RoyaleAICapture").apply {
+                start()
+            }
+            captureHandler = Handler(captureThread!!.looper)
+
             val manager = getSystemService(
                 MEDIA_PROJECTION_SERVICE
             ) as MediaProjectionManager
@@ -101,8 +107,6 @@ class ScreenCaptureService : Service() {
             val height = metrics.heightPixels
             val density = metrics.densityDpi
 
-            val handler = Handler(Looper.getMainLooper())
-
             imageReader = ImageReader.newInstance(
                 width,
                 height,
@@ -110,44 +114,12 @@ class ScreenCaptureService : Service() {
                 2
             )
 
-            imageReader?.setOnImageAvailableListener({ reader ->
-
-                var image: Image? = null
-
-                try {
-                    image = reader.acquireLatestImage()
-
-                    if (image != null) {
-                        frameCount++
-
-                        // حفظ صورة كل 30 إطاراً
-                        if (frameCount % 30 == 0) {
-                            val bitmap = imageToBitmap(image)
-
-                            if (bitmap != null) {
-                                val savedFile = collector?.saveFrame(bitmap)
-
-                                if (savedFile != null) {
-                                    Log.i(
-                                        TAG,
-                                        "Training image saved: ${savedFile.name}"
-                                    )
-                                }
-
-                                bitmap.recycle()
-                            }
-
-                            Log.i(TAG, "Frames received: $frameCount")
-                        }
-                    }
-
-                } catch (e: Exception) {
-                    Log.e(TAG, "Frame reading error", e)
-                } finally {
-                    image?.close()
-                }
-
-            }, handler)
+            imageReader?.setOnImageAvailableListener(
+                { reader ->
+                    processLatestFrame(reader)
+                },
+                captureHandler
+            )
 
             projection?.registerCallback(
                 object : MediaProjection.Callback() {
@@ -157,7 +129,7 @@ class ScreenCaptureService : Service() {
                         stopSelf()
                     }
                 },
-                handler
+                captureHandler
             )
 
             virtualDisplay = projection?.createVirtualDisplay(
@@ -168,35 +140,79 @@ class ScreenCaptureService : Service() {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 imageReader?.surface,
                 null,
-                handler
+                captureHandler
             )
 
             if (virtualDisplay == null) {
-                Log.e(TAG, "VirtualDisplay creation failed")
-                stopSelf()
-            } else {
-                Log.i(
-                    TAG,
-                    "Screen capture started: ${width}x${height}"
+                throw IllegalStateException(
+                    "VirtualDisplay creation failed"
                 )
             }
 
+            Log.i(TAG, "Capture started: ${width}x${height}")
+
         } catch (e: Exception) {
             Log.e(TAG, "Capture service failed", e)
+            releaseCapture()
             stopSelf()
         }
 
         return START_NOT_STICKY
     }
 
+    private fun processLatestFrame(reader: ImageReader) {
+        var image: Image? = null
+        var bitmap: Bitmap? = null
+
+        try {
+            image = reader.acquireLatestImage() ?: return
+
+            frameCount++
+
+            if (frameCount % SAVE_EVERY_FRAMES == 0) {
+                bitmap = imageToBitmap(image)
+
+                if (bitmap != null) {
+                    val saved = collector.saveFrame(bitmap)
+
+                    if (saved != null) {
+                        Log.i(
+                            TAG,
+                            "Training image saved: ${saved.name}"
+                        )
+                    } else {
+                        Log.w(
+                            TAG,
+                            "Image not saved. Check storage or image limit."
+                        )
+                    }
+                }
+            }
+
+        } catch (e: Exception) {
+            Log.e(TAG, "Frame processing error", e)
+
+        } finally {
+            bitmap?.recycle()
+            image?.close()
+        }
+    }
+
     private fun imageToBitmap(image: Image): Bitmap? {
         return try {
-            val plane = image.planes[0]
-            val buffer: ByteBuffer = plane.buffer
+            val plane = image.planes.firstOrNull() ?: return null
+
             val pixelStride = plane.pixelStride
             val rowStride = plane.rowStride
 
-            val paddedWidth = rowStride / pixelStride
+            if (pixelStride <= 0 || rowStride <= 0) {
+                return null
+            }
+
+            val rowPadding =
+                (rowStride - pixelStride * image.width) / pixelStride
+
+            val paddedWidth = image.width + rowPadding
 
             val paddedBitmap = Bitmap.createBitmap(
                 paddedWidth,
@@ -204,19 +220,24 @@ class ScreenCaptureService : Service() {
                 Bitmap.Config.ARGB_8888
             )
 
+            val buffer = plane.buffer.duplicate()
             buffer.rewind()
+
             paddedBitmap.copyPixelsFromBuffer(buffer)
 
-            val result = Bitmap.createBitmap(
-                paddedBitmap,
-                0,
-                0,
-                image.width,
-                image.height
-            )
-
-            paddedBitmap.recycle()
-            result
+            if (paddedWidth == image.width) {
+                paddedBitmap
+            } else {
+                val cropped = Bitmap.createBitmap(
+                    paddedBitmap,
+                    0,
+                    0,
+                    image.width,
+                    image.height
+                )
+                paddedBitmap.recycle()
+                cropped
+            }
 
         } catch (e: Exception) {
             Log.e(TAG, "Bitmap conversion failed", e)
@@ -237,9 +258,7 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun releaseCapture(
-        stopProjection: Boolean = true
-    ) {
+    private fun releaseCapture(stopProjection: Boolean = true) {
         imageReader?.setOnImageAvailableListener(null, null)
 
         virtualDisplay?.release()
@@ -251,11 +270,13 @@ class ScreenCaptureService : Service() {
         val currentProjection = projection
         projection = null
 
-        collector = null
-
         if (stopProjection) {
             currentProjection?.stop()
         }
+
+        captureThread?.quitSafely()
+        captureThread = null
+        captureHandler = null
     }
 
     override fun onDestroy() {
