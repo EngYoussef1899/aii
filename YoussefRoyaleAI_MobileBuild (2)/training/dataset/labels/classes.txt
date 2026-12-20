@@ -1,0 +1,10 @@
+knight
+archers
+giant
+goblin
+minions
+fireball
+arrows
+hog_rider
+wizard
+witch
