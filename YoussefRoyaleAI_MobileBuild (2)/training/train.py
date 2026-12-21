@@ -4,64 +4,85 @@ import argparse
 import yaml
 from ultralytics import YOLO
 
+IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
+
 
 def validate_dataset(dataset_dir):
     dataset_dir = Path(dataset_dir).resolve()
-
-    images_dir = dataset_dir / "images"
-    labels_dir = dataset_dir / "labels"
     config_file = dataset_dir / "data.yaml"
 
-    if not images_dir.exists():
-        raise FileNotFoundError(f"Images folder missing: {images_dir}")
-
-    if not labels_dir.exists():
-        raise FileNotFoundError(f"Labels folder missing: {labels_dir}")
-
     if not config_file.exists():
-        raise FileNotFoundError(f"data.yaml missing: {config_file}")
-
-    image_files = []
-    for extension in ("*.jpg", "*.jpeg", "*.png", "*.webp"):
-        image_files.extend(images_dir.glob(extension))
-
-    if not image_files:
-        raise ValueError("No training images found.")
-
-    valid_images = []
-
-    for image in image_files:
-        label = labels_dir / f"{image.stem}.txt"
-
-        if not label.exists():
-            print(f"WARNING: Missing label: {label.name}")
-            continue
-
-        if label.stat().st_size == 0:
-            print(f"WARNING: Empty label: {label.name}")
-            continue
-
-        valid_images.append(image)
-
-    if not valid_images:
-        raise ValueError(
-            "No labeled images found. Add YOLO bounding boxes first."
+        raise FileNotFoundError(
+            f"data.yaml غير موجود داخل: {dataset_dir}"
         )
 
     with config_file.open("r", encoding="utf-8") as file:
         config = yaml.safe_load(file)
 
-    if not isinstance(config.get("names"), dict):
-        raise ValueError("data.yaml must contain class names.")
+    names = config.get("names")
+    if not isinstance(names, (list, dict)) or not names:
+        raise ValueError("أسماء الفئات في data.yaml غير صحيحة.")
 
-    print(f"Images ready: {len(valid_images)}")
-    print(f"Classes configured: {len(config['names'])}")
+    if isinstance(names, dict):
+        class_count = len(names)
+    else:
+        class_count = len(names)
 
-    return dataset_dir, config_file
+    if config.get("nc", class_count) != class_count:
+        raise ValueError("عدد الفئات nc لا يطابق names.")
+
+    for split in ("train", "val", "test"):
+        split_path = config.get(split)
+
+        if not split_path:
+            if split == "test":
+                continue
+            raise ValueError(f"المسار {split} غير موجود في data.yaml.")
+
+        image_dir = Path(split_path)
+        if not image_dir.is_absolute():
+            image_dir = dataset_dir / image_dir
+
+        if not image_dir.exists():
+            raise FileNotFoundError(
+                f"مجلد الصور غير موجود: {image_dir}"
+            )
+
+        images = [
+            p for p in image_dir.iterdir()
+            if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
+        ]
+
+        if not images:
+            raise ValueError(f"لا توجد صور في: {image_dir}")
+
+        labels_dir = image_dir.parent / "labels"
+        if not labels_dir.exists():
+            raise FileNotFoundError(
+                f"مجلد التسميات غير موجود: {labels_dir}"
+            )
+
+        labeled_count = sum(
+            1 for image in images
+            if (labels_dir / f"{image.stem}.txt").exists()
+        )
+
+        if labeled_count == 0:
+            raise ValueError(
+                f"لا توجد تسميات للصور في: {labels_dir}"
+            )
+
+        print(
+            f"{split}: {len(images)} صورة، "
+            f"{labeled_count} صورة لها تسميات"
+        )
+
+    print(f"الفئات: {class_count}")
+    return config_file
 
 
 def train_model(dataset_dir, model_name, epochs, image_size):
-    dataset_dir, config_file = validate_dataset(dataset_dir)
+    config_file = validate_dataset(dataset_dir)
 
     model = YOLO(model_name)
 
@@ -70,39 +91,39 @@ def train_model(dataset_dir, model_name, epochs, image_size):
         epochs=epochs,
         imgsz=image_size,
         batch=8,
+        workers=2,
+        patience=15,
+        pretrained=True,
         project="runs/clash_royale",
         name="youssef_royale_ai",
-        exist_ok=True,
-        workers=2,
-        patience=20,
-        pretrained=True
+        exist_ok=True
     )
 
-    print("Training finished.")
-    print("Check the runs/clash_royale folder for results.")
+    print("انتهى التدريب.")
+    print("راجع مجلد runs/clash_royale.")
 
     return results
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Youssef Royale AI YOLO Trainer"
+        description="Youssef Royale AI Trainer"
     )
 
     parser.add_argument(
         "--dataset",
-        default="dataset"
+        default="prepared_dataset"
     )
 
     parser.add_argument(
         "--model",
-        default="yolo26n.pt"
+        default="yolo11n.pt"
     )
 
     parser.add_argument(
         "--epochs",
         type=int,
-        default=100
+        default=50
     )
 
     parser.add_argument(
