@@ -1,0 +1,52 @@
+
+name: Train Youssef Royale AI Model
+
+on:
+  workflow_dispatch:
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    defaults:
+      run:
+        working-directory: YoussefRoyaleAI_MobileBuild (2)/training
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: YoussefRoyaleAI_MobileBuild (2)/training/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Prepare dataset
+        run: python prepare_dataset.py
+
+      - name: Train model
+        run: |
+          python train.py \
+            --dataset prepared_dataset \
+            --model yolo11n.pt \
+            --epochs 50 \
+            --imgsz 640
+
+      - name: Upload training results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Youssef-Royale-AI-Training
+          path: |
+            YoussefRoyaleAI_MobileBuild (2)/training/runs/
+            YoussefRoyaleAI_MobileBuild (2)/training/prepared_dataset/data.yaml
+          if-no-files-found: warn
+          retention-days: 14
