@@ -1,4 +1,4 @@
-ultralytics==8.3. આય
+ultralytics
 torch
 torchvision
 numpy
