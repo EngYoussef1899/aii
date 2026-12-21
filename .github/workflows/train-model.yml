@@ -37,8 +37,14 @@ jobs:
           python train.py \
             --dataset prepared_dataset \
             --model yolo11n.pt \
-            --epochs 50 \
-            --imgsz 640
+            --epochs 15 \
+            --imgsz 416
+
+      - name: Verify trained model
+        run: |
+          test -s runs/clash_royale/youssef_royale_ai/weights/best.pt
+          test -s runs/clash_royale/youssef_royale_ai/weights/last.pt
+          echo "Both model files exist."
 
       - name: Upload training results
         if: always()
