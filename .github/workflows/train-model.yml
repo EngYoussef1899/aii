@@ -52,7 +52,7 @@ jobs:
         with:
           name: Youssef-Royale-AI-Training
           path: |
-            YoussefRoyaleAI_MobileBuild (2)/training/runs/
+            YoussefRoyaleAI_MobileBuild (2)/training/runs/clash_royale/youssef_royale_ai/weights/
             YoussefRoyaleAI_MobileBuild (2)/training/prepared_dataset/data.yaml
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
