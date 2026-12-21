@@ -12,74 +12,54 @@ def validate_dataset(dataset_dir):
     config_file = dataset_dir / "data.yaml"
 
     if not config_file.exists():
-        raise FileNotFoundError(
-            f"data.yaml غير موجود: {config_file}"
-        )
+        raise FileNotFoundError(f"data.yaml missing: {config_file}")
 
-    with config_file.open("r", encoding="utf-8") as file:
-        config = yaml.safe_load(file)
+    with config_file.open("r", encoding="utf-8") as f:
+        config = yaml.safe_load(f)
 
     names = config.get("names")
-
     if not isinstance(names, (list, dict)) or not names:
-        raise ValueError("أسماء الفئات في data.yaml غير صحيحة.")
+        raise ValueError("Invalid class names in data.yaml")
 
-    class_count = len(names)
+    if config.get("nc", len(names)) != len(names):
+        raise ValueError("Class count does not match names")
 
-    if config.get("nc", class_count) != class_count:
-        raise ValueError("عدد الفئات nc لا يطابق names.")
-
-    dataset_root = Path(config.get("path", dataset_dir))
-    if not dataset_root.is_absolute():
-        dataset_root = (dataset_dir / dataset_root).resolve()
+    root = Path(config.get("path", dataset_dir))
+    if not root.is_absolute():
+        root = (dataset_dir / root).resolve()
 
     for split in ("train", "val"):
         split_path = config.get(split)
-
         if not split_path:
-            raise ValueError(f"المسار {split} غير موجود.")
+            raise ValueError(f"Missing {split} path in data.yaml")
 
         image_dir = Path(split_path)
         if not image_dir.is_absolute():
-            image_dir = dataset_root / image_dir
+            image_dir = root / image_dir
 
         if not image_dir.exists():
-            raise FileNotFoundError(
-                f"مجلد الصور غير موجود: {image_dir}"
-            )
+            raise FileNotFoundError(f"Missing images: {image_dir}")
 
         images = [
             p for p in image_dir.iterdir()
-            if p.is_file()
-            and p.suffix.lower() in IMAGE_EXTENSIONS
+            if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
         ]
 
-        if not images:
-            raise ValueError(f"لا توجد صور في: {image_dir}")
-
         labels_dir = image_dir.parent / "labels"
+        if not images or not labels_dir.exists():
+            raise ValueError(f"Images or labels missing for {split}")
 
-        if not labels_dir.exists():
-            raise FileNotFoundError(
-                f"مجلد التسميات غير موجود: {labels_dir}"
-            )
-
-        labeled_count = sum(
-            1 for image in images
-            if (labels_dir / f"{image.stem}.txt").exists()
+        labeled = sum(
+            1 for p in images
+            if (labels_dir / f"{p.stem}.txt").exists()
         )
 
-        if labeled_count == 0:
-            raise ValueError(
-                f"لا توجد تسميات للصور في: {labels_dir}"
-            )
+        if labeled == 0:
+            raise ValueError(f"No labels found for {split}")
 
-        print(
-            f"{split}: {len(images)} صورة، "
-            f"{labeled_count} صورة لها تسميات"
-        )
+        print(f"{split}: {len(images)} images, {labeled} labeled")
 
-    print(f"عدد الفئات: {class_count}")
+    print(f"Classes: {len(names)}")
     return config_file
 
 
@@ -87,12 +67,11 @@ def train_model(dataset_dir, model_name, epochs, image_size):
     config_file = validate_dataset(dataset_dir)
 
     training_dir = Path(__file__).resolve().parent
-
     output_dir = (
         training_dir / "runs" / "clash_royale"
     ).resolve()
 
-    print(f"مسار حفظ التدريب: {output_dir}")
+    print(f"Output directory: {output_dir}")
 
     model = YOLO(model_name)
 
@@ -102,64 +81,36 @@ def train_model(dataset_dir, model_name, epochs, image_size):
         imgsz=image_size,
         batch=8,
         workers=2,
-        patience=15,
+        patience=5,
         pretrained=True,
         project=str(output_dir),
         name="youssef_royale_ai",
         exist_ok=True,
         device="cpu",
-        save=True
+        save=True,
+        plots=False
     )
 
-    weights_dir = (
-        output_dir / "youssef_royale_ai" / "weights"
-    )
+    weights = output_dir / "youssef_royale_ai" / "weights"
+    best = weights / "best.pt"
+    last = weights / "last.pt"
 
-    best_model = weights_dir / "best.pt"
-    last_model = weights_dir / "last.pt"
+    if not best.exists() or not last.exists():
+        raise FileNotFoundError("best.pt or last.pt was not created")
 
-    if not best_model.exists():
-        raise FileNotFoundError(
-            f"لم يتم العثور على best.pt: {best_model}"
-        )
-
-    if not last_model.exists():
-        raise FileNotFoundError(
-            f"لم يتم العثور على last.pt: {last_model}"
-        )
-
-    print("اكتمل التدريب بنجاح.")
-    print(f"BEST MODEL: {best_model}")
-    print(f"LAST MODEL: {last_model}")
-    print(f"حجم best.pt: {best_model.stat().st_size} bytes")
+    print("Training completed.")
+    print(f"BEST MODEL: {best}")
+    print(f"LAST MODEL: {last}")
+    print(f"BEST SIZE: {best.stat().st_size} bytes")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(
-        description="Youssef Royale AI Trainer"
-    )
+    parser = argparse.ArgumentParser()
 
-    parser.add_argument(
-        "--dataset",
-        default="prepared_dataset"
-    )
-
-    parser.add_argument(
-        "--model",
-        default="yolo11n.pt"
-    )
-
-    parser.add_argument(
-        "--epochs",
-        type=int,
-        default=50
-    )
-
-    parser.add_argument(
-        "--imgsz",
-        type=int,
-        default=640
-    )
+    parser.add_argument("--dataset", default="prepared_dataset")
+    parser.add_argument("--model", default="yolo11n.pt")
+    parser.add_argument("--epochs", type=int, default=15)
+    parser.add_argument("--imgsz", type=int, default=416)
 
     args = parser.parse_args()
 
