@@ -1,0 +1,104 @@
+
+name: Export Youssef Royale AI to TFLite
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Successful training run ID"
+        required: true
+        default: "50912585167"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Download trained model
+        uses: actions/download-artifact@v4
+        with:
+          name: Youssef-Royale-AI-Training
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: imported_model
+
+      - name: Find best.pt
+        id: model
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          files = list(Path("imported_model").rglob("best.pt"))
+
+          if not files:
+              raise FileNotFoundError("best.pt not found")
+
+          model = files[0].resolve()
+          print(f"Model found: {model}")
+
+          with open(
+              __import__("os").environ["GITHUB_OUTPUT"],
+              "a"
+          ) as output:
+              output.write(f"model_path={model}\n")
+          PY
+
+      - name: Install export dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install ultralytics tensorflow
+
+      - name: Export TFLite
+        run: |
+          yolo export \
+            model="${{ steps.model.outputs.model_path }}" \
+            format=tflite \
+            imgsz=416
+
+      - name: Collect TFLite model
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import shutil
+
+          files = list(Path(".").rglob("*.tflite"))
+          files = [
+              p for p in files
+              if "imported_model" not in str(p)
+          ]
+
+          if not files:
+              raise FileNotFoundError("TFLite export not found")
+
+          source = max(files, key=lambda p: p.stat().st_size)
+
+          destination = Path("exported_model/best.tflite")
+          destination.parent.mkdir(parents=True, exist_ok=True)
+
+          shutil.copy2(source, destination)
+
+          print("Export successful:")
+          print(destination)
+          print("Size:", destination.stat().st_size)
+          PY
+
+      - name: Upload TFLite model
+        uses: actions/upload-artifact@v4
+        with:
+          name: Youssef-Royale-AI-TFLite
+          path: exported_model/best.tflite
+          if-no-files-found: error
+          retention-days: 14
