@@ -40,6 +40,7 @@ jobs:
         run: |
           python - <<'PY'
           from pathlib import Path
+          import os
 
           files = list(Path("imported_model").rglob("best.pt"))
 
@@ -47,55 +48,63 @@ jobs:
               raise FileNotFoundError("best.pt not found")
 
           model = files[0].resolve()
-          print(f"Model found: {model}")
+          print("Found:", model)
 
-          with open(
-              __import__("os").environ["GITHUB_OUTPUT"],
-              "a"
-          ) as output:
-              output.write(f"model_path={model}\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"model_path={model}\n")
           PY
 
-      - name: Install export dependencies
+      - name: Install compatible LiteRT exporter
         run: |
           python -m pip install --upgrade pip
-          pip install ultralytics tensorflow
+          python -m pip install --upgrade "ultralytics[export-litert]"
+          python -m pip check
 
-      - name: Export TFLite
-        run: |
-          yolo export \
-            model="${{ steps.model.outputs.model_path }}" \
-            format=tflite \
-            imgsz=416
-
-      - name: Collect TFLite model
+      - name: Export model
+        env:
+          MODEL_PATH: ${{ steps.model.outputs.model_path }}
         run: |
           python - <<'PY'
+          import os
           from pathlib import Path
+          from ultralytics import YOLO
+
+          model_path = Path(os.environ["MODEL_PATH"])
+
+          print("Loading trained model:", model_path)
+
+          model = YOLO(str(model_path))
+
+          result = model.export(
+              format="litert",
+              imgsz=416,
+              half=False
+          )
+
+          output = Path(result)
+
+          if not output.exists() or output.stat().st_size == 0:
+              raise RuntimeError("Exported model is missing or empty")
+
+          export_dir = Path("exported_model")
+          export_dir.mkdir(exist_ok=True)
+
+          destination = export_dir / "best.tflite"
+
           import shutil
+          shutil.copy2(output, destination)
 
-          files = list(Path(".").rglob("*.tflite"))
-          files = [
-              p for p in files
-              if "imported_model" not in str(p)
-          ]
-
-          if not files:
-              raise FileNotFoundError("TFLite export not found")
-
-          source = max(files, key=lambda p: p.stat().st_size)
-
-          destination = Path("exported_model/best.tflite")
-          destination.parent.mkdir(parents=True, exist_ok=True)
-
-          shutil.copy2(source, destination)
-
-          print("Export successful:")
-          print(destination)
+          print("EXPORT SUCCESS")
+          print("Model:", destination)
           print("Size:", destination.stat().st_size)
           PY
 
-      - name: Upload TFLite model
+      - name: Verify TFLite model
+        run: |
+          test -s exported_model/best.tflite
+          echo "TFLite model verified."
+
+      - name: Upload Android model
         uses: actions/upload-artifact@v4
         with:
           name: Youssef-Royale-AI-TFLite
