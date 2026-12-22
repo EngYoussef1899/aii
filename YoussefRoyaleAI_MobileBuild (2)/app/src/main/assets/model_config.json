@@ -1,10 +1,11 @@
+
 {
   "model_name": "YoussefRoyaleAI",
   "model_type": "object_detection",
-  "input_size": 640,
+  "input_size": 416,
   "confidence_threshold": 0.5,
-  "classes_file": "classes.json",
-  "model_file": "royale_model.tflite",
+  "classes_file": "labels.txt",
+  "model_file": "best.tflite",
   "realtime_analysis": true,
   "strategy_analysis": true
 }
