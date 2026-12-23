@@ -1,4 +1,3 @@
-
 package com.youssef.royaleai
 
 import android.app.Activity
@@ -21,6 +20,7 @@ import java.io.File
 class MainActivity : Activity() {
 
     private val requestCode = 1001
+    private val imagePickerRequestCode = 1002
 
     private lateinit var imageInfo: TextView
     private lateinit var cardName: EditText
@@ -107,7 +107,7 @@ class MainActivity : Activity() {
         }
 
         val chooseImage = Button(this).apply {
-            text = "اختيار أحدث صورة محفوظة"
+            text = "اختيار صورة من المعرض"
             setOnClickListener {
                 chooseLatestImage()
             }
@@ -168,23 +168,55 @@ class MainActivity : Activity() {
     }
 
     private fun chooseLatestImage() {
-        val folder = File(
-            getExternalFilesDir(Environment.DIRECTORY_PICTURES),
-            "YoussefRoyaleAI/TrainingData"
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+
+        startActivityForResult(
+            intent,
+            imagePickerRequestCode
         )
+    }
 
-        val images = folder.listFiles()
-            ?.filter {
-                it.isFile && it.extension.equals("jpg", true)
+    private fun saveSelectedImage(uri: Uri) {
+        try {
+            val folder = File(
+                getExternalFilesDir(Environment.DIRECTORY_PICTURES),
+                "YoussefRoyaleAI/TrainingData"
+            )
+
+            if (!folder.exists() && !folder.mkdirs()) {
+                throw Exception("تعذر إنشاء مجلد التدريب")
             }
-            ?.sortedByDescending { it.lastModified() }
 
-        selectedImage = images?.firstOrNull()
+            val extension = when (contentResolver.getType(uri)) {
+                "image/png" -> "png"
+                "image/webp" -> "webp"
+                else -> "jpg"
+            }
 
-        imageInfo.text = if (selectedImage != null) {
-            "الصورة المختارة: ${selectedImage!!.name}"
-        } else {
-            "لا توجد صور. شغّل تحليل الشاشة أولاً."
+            val imageFile = File(
+                folder,
+                "selected_${System.currentTimeMillis()}.$extension"
+            )
+
+            val input = contentResolver.openInputStream(uri)
+                ?: throw Exception("تعذر فتح الصورة")
+
+            input.use {
+                imageFile.outputStream().use { output ->
+                    it.copyTo(output)
+                }
+            }
+
+            selectedImage = imageFile
+            imageInfo.text = "الصورة المختارة: ${imageFile.name}"
+
+            showMessage("تم اختيار الصورة بنجاح")
+
+        } catch (e: Exception) {
+            showMessage("فشل اختيار الصورة: ${e.message}")
         }
     }
 
@@ -242,6 +274,15 @@ class MainActivity : Activity() {
         data: Intent?
     ) {
         super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode == imagePickerRequestCode) {
+            if (resultCode == RESULT_OK && data?.data != null) {
+                saveSelectedImage(data.data!!)
+            } else {
+                showMessage("لم يتم اختيار صورة")
+            }
+            return
+        }
 
         if (requestCode == this.requestCode) {
             if (resultCode == RESULT_OK && data != null) {
