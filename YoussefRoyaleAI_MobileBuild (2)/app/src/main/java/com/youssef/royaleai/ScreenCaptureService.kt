@@ -17,7 +17,6 @@ import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
-import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
@@ -33,6 +32,7 @@ class ScreenCaptureService : Service() {
     private var captureHandler: Handler? = null
 
     private lateinit var collector: TrainingDataCollector
+    private var detector: YoloDetector? = null
 
     private var frameCount = 0
 
@@ -42,7 +42,10 @@ class ScreenCaptureService : Service() {
 
         private const val CHANNEL_ID = "screen_capture"
         private const val TAG = "RoyaleAI"
+
         private const val SAVE_EVERY_FRAMES = 30
+        private const val ANALYZE_EVERY_FRAMES = 6
+        private const val MAX_DISPLAYED_DETECTIONS = 5
     }
 
     override fun onStartCommand(
@@ -74,7 +77,7 @@ class ScreenCaptureService : Service() {
 
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Youssef Royale AI")
-            .setContentText("التقاط الشاشة يعمل بإذنك")
+            .setContentText("تحليل الشاشة يعمل بإذنك")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .build()
 
@@ -90,6 +93,7 @@ class ScreenCaptureService : Service() {
 
         try {
             collector = TrainingDataCollector(this)
+            detector = YoloDetector(this)
 
             captureThread = HandlerThread("RoyaleAICapture").apply {
                 start()
@@ -169,23 +173,27 @@ class ScreenCaptureService : Service() {
 
             frameCount++
 
-            if (frameCount % SAVE_EVERY_FRAMES == 0) {
-                bitmap = imageToBitmap(image)
+            val shouldAnalyze =
+                frameCount % ANALYZE_EVERY_FRAMES == 0
 
-                if (bitmap != null) {
-                    val saved = collector.saveFrame(bitmap)
+            val shouldSave =
+                frameCount % SAVE_EVERY_FRAMES == 0
 
-                    if (saved != null) {
-                        Log.i(
-                            TAG,
-                            "Training image saved: ${saved.name}"
-                        )
-                    } else {
-                        Log.w(
-                            TAG,
-                            "Image not saved. Check storage or image limit."
-                        )
-                    }
+            if (!shouldAnalyze && !shouldSave) return
+
+            bitmap = imageToBitmap(image) ?: return
+
+            if (shouldAnalyze) {
+                analyzeFrame(bitmap)
+            }
+
+            if (shouldSave) {
+                val saved = collector.saveFrame(bitmap)
+
+                if (saved != null) {
+                    Log.i(TAG, "Training image saved: ${saved.name}")
+                } else {
+                    Log.w(TAG, "Training image not saved")
                 }
             }
 
@@ -196,6 +204,79 @@ class ScreenCaptureService : Service() {
             bitmap?.recycle()
             image?.close()
         }
+    }
+
+    private fun analyzeFrame(bitmap: Bitmap) {
+        try {
+            val detections = detector?.detect(bitmap)
+                ?: return
+
+            val best = detections
+                .sortedByDescending { it.confidence }
+                .take(MAX_DISPLAYED_DETECTIONS)
+
+            if (best.isEmpty()) {
+                sendSuggestion(
+                    card = "لم يتم كشف عناصر",
+                    reason = "النموذج يعمل وينتظر عناصر معروفة",
+                    placement = "غير محدد",
+                    confidence = 0
+                )
+                return
+            }
+
+            val names = best.joinToString("، ") {
+                it.className
+            }
+
+            val averageConfidence = (
+                best.map { it.confidence }.average() * 100
+            ).toInt().coerceIn(0, 100)
+
+            val positions = best.joinToString(" | ") {
+                val centerX =
+                    ((it.left + it.right) / 2f / bitmap.width * 100)
+                        .toInt()
+
+                val centerY =
+                    ((it.top + it.bottom) / 2f / bitmap.height * 100)
+                        .toInt()
+
+                "${it.className}: X$centerX% Y$centerY%"
+            }
+
+            sendSuggestion(
+                card = names,
+                reason = "تم كشف ${best.size} عناصر",
+                placement = positions,
+                confidence = averageConfidence
+            )
+
+            Log.i(TAG, "Detected: $names")
+
+        } catch (e: Exception) {
+            Log.e(TAG, "YOLO analysis failed", e)
+        }
+    }
+
+    private fun sendSuggestion(
+        card: String,
+        reason: String,
+        placement: String,
+        confidence: Int
+    ) {
+        val intent = Intent(
+            OverlayService.ACTION_SUGGESTION
+        ).apply {
+            setPackage(packageName)
+
+            putExtra(OverlayService.EXTRA_CARD, card)
+            putExtra(OverlayService.EXTRA_REASON, reason)
+            putExtra(OverlayService.EXTRA_PLACEMENT, placement)
+            putExtra(OverlayService.EXTRA_CONFIDENCE, confidence)
+        }
+
+        sendBroadcast(intent)
     }
 
     private fun imageToBitmap(image: Image): Bitmap? {
@@ -258,7 +339,9 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun releaseCapture(stopProjection: Boolean = true) {
+    private fun releaseCapture(
+        stopProjection: Boolean = true
+    ) {
         imageReader?.setOnImageAvailableListener(null, null)
 
         virtualDisplay?.release()
@@ -273,6 +356,14 @@ class ScreenCaptureService : Service() {
         if (stopProjection) {
             currentProjection?.stop()
         }
+
+        try {
+            detector?.close()
+        } catch (e: Exception) {
+            Log.e(TAG, "Detector close failed", e)
+        }
+
+        detector = null
 
         captureThread?.quitSafely()
         captureThread = null
